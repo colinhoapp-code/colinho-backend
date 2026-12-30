@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: colinho-app-backend
+    runtime: node
+    buildCommand: npm ci
+    startCommand: npm run start:dev
+    healthCheckPath: /health
+    envVars:
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB
+        value: colinho_baby
+      - key: TERMS_VERSION
+        value: v1
+      - key: PRIVACY_VERSION
+        value: v1
+      - key: REDIS_URL
+        sync: false
+      - key: REDIS_ALLOW_INSECURE_REMOTE
+        value: "false"

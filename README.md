@@ -22,6 +22,12 @@ npm run start:dev
 
 It listens on port `4310`. `GET /health` reports MongoDB connectivity; the API refuses data operations when the database is not configured. Set `REDIS_URL` to check Redis with `GET /health`. For the supplied test endpoint, `REDIS_ALLOW_INSECURE_REMOTE=true` is explicitly scoped to this local adapter; use TLS for any production Redis connection. This flag is not read by the SAM service. The local adapter now uses MongoDB; the separately deployable SAM template still uses DynamoDB and has not been migrated to MongoDB.
 
+## Render
+
+The root `render.yaml` defines a Node web service using `npm ci` and `npm run start:dev`. Render supplies `PORT`; the server binds to `0.0.0.0` and uses that port. Set `MONGODB_URI` in the Render service's Environment page before deploying, and keep the Atlas connection string private. `MONGODB_DB`, terms/privacy versions and the Redis TLS policy are defined in the Blueprint. `REDIS_URL` is a backend-only optional setting; the current API uses Redis only for the `AUTH`/`PING` connectivity check at `/health`, not as an app database or application cache.
+
+For the app running locally in Expo Go, set `EXPO_PUBLIC_BACKEND_URL` in the app's local `.env` to the HTTPS URL Render gives the service, such as `https://<service-name>.onrender.com`, then restart Expo. This public URL is safe to bundle into the app; MongoDB and Redis credentials must remain in Render's backend environment. Free Render services can spin down after 15 minutes idle and take about a minute to start again, so auth requests to `onrender.com` allow 90 seconds for the first request.
+
 Passwords accept 8 to 128 printable basic ASCII characters (letters, numbers and common symbols), with no spaces, accents or emoji; no uppercase or symbol combination is required. Accounts are active immediately after registration. Email verification and password recovery are not implemented yet, so this is not ready for public production accounts. The password is sent only to the API and stored as a salted scrypt hash; production must use HTTPS. Local accounts, families and legal acceptances persist in MongoDB across API restarts; session records expire automatically.
 
 Swagger UI is available at `http://localhost:4310/docs`; the OpenAPI file is served at `/openapi.yaml` with its server URL adjusted to the request host. Swagger UI assets load from jsDelivr in the browser.
