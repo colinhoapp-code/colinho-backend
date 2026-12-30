@@ -6,7 +6,8 @@
     "node": ">=22.9 <23"
   },
   "scripts": {
-    "build": "sam build",
+    "build": "npm run lint",
+    "build:sam": "sam build",
     "start:local": "sam local start-api",
     "start:dev": "node --env-file-if-exists=.env --env-file-if-exists=../.env dev-server.mjs",
     "deploy": "sam deploy --guided",

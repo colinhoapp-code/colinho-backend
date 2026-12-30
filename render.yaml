@@ -2,7 +2,7 @@ services:
   - type: web
     name: colinho-app-backend
     runtime: node
-    buildCommand: npm ci
+    buildCommand: npm ci && npm run build
     startCommand: npm run start:dev
     healthCheckPath: /health
     envVars:

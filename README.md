@@ -42,6 +42,7 @@ npm run build
 Deploy only after setting exact web origins, AWS environment parameters and the internal-auth rate limits:
 
 ```sh
+npm run build:sam
 sam deploy --guided
 ```
 
