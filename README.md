@@ -12,15 +12,17 @@ The app is already TypeScript, so it can share request and response shapes. Lamb
 - AWS SAM CLI and Docker for local emulation
 - AWS credentials only for deployment
 
-For the local API, accounts, sessions, legal acceptances and families persist in MongoDB Atlas. Set `MONGODB_URI` and `MONGODB_DB` in the ignored root `.env` before starting it:
+For the local API, accounts, sessions, legal acceptances and families persist in MongoDB Atlas. Copy the safe template to the ignored `.env` file and fill in your connection details:
 
 ```sh
+npm install
+cp .env.example .env
 npm run start:dev
 ```
 
 It listens on port `4310`. `GET /health` reports MongoDB connectivity; the API refuses data operations when the database is not configured. Set `REDIS_URL` to check Redis with `GET /health`. For the supplied test endpoint, `REDIS_ALLOW_INSECURE_REMOTE=true` is explicitly scoped to this local adapter; use TLS for any production Redis connection. This flag is not read by the SAM service. The local adapter now uses MongoDB; the separately deployable SAM template still uses DynamoDB and has not been migrated to MongoDB.
 
-Passwords accept 8 to 128 printable basic ASCII characters (letters, numbers and common symbols), with no spaces, accents or emoji; no uppercase or symbol combination is required. Accounts are active immediately after registration. Email verification and password recovery are not implemented yet, so this is not ready for public production accounts. The password is sent only to the API and stored as a salted scrypt hash; production must use HTTPS. In development, family/user data and sessions disappear when the local API process restarts.
+Passwords accept 8 to 128 printable basic ASCII characters (letters, numbers and common symbols), with no spaces, accents or emoji; no uppercase or symbol combination is required. Accounts are active immediately after registration. Email verification and password recovery are not implemented yet, so this is not ready for public production accounts. The password is sent only to the API and stored as a salted scrypt hash; production must use HTTPS. Local accounts, families and legal acceptances persist in MongoDB across API restarts; session records expire automatically.
 
 Swagger UI is available at `http://localhost:4310/docs`; the OpenAPI file is served at `/openapi.yaml` with its server URL adjusted to the request host. Swagger UI assets load from jsDelivr in the browser.
 

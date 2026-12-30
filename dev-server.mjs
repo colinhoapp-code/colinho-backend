@@ -14,7 +14,7 @@ const termsVersion = process.env.TERMS_VERSION ?? 'local-dev-1'
 const privacyVersion = process.env.PRIVACY_VERSION ?? 'local-dev-1'
 const port = Number(process.env.BACKEND_PORT ?? 4310)
 const openapiSource = readFileSync(new URL('./openapi.yaml', import.meta.url), 'utf8')
-const rootEnvPath = new URL('../.env', import.meta.url)
+const envPaths = [new URL('./.env', import.meta.url), new URL('../.env', import.meta.url)]
 const authRateLimits = new Map()
 let mongoClient
 let mongoDatabasePromise
@@ -101,16 +101,19 @@ async function getDatabase() {
 }
 
 function readMongoUri() {
-  try {
-    const line = readFileSync(rootEnvPath, 'utf8').match(/^\s*MONGODB_URI\s*=\s*(.*)\s*$/m)
-    if (line) {
-      const value = line[1].trim()
-      return value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))
-        ? value.slice(1, -1)
-        : value
+  for (const envPath of envPaths) {
+    try {
+      const line = readFileSync(envPath, 'utf8').match(/^\s*MONGODB_URI\s*=\s*(.*)\s*$/m)
+      if (line) {
+        const value = line[1].trim()
+        if (!value) continue
+        return value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))
+          ? value.slice(1, -1)
+          : value
+      }
+    } catch {
+      // Try the other supported local env location.
     }
-  } catch {
-    // Fall back to the process environment when the root .env is unavailable.
   }
   return process.env.MONGODB_URI?.trim() ?? ''
 }
