@@ -1,0 +1,296 @@
+openapi: 3.0.3
+info:
+  title: colinho-app API
+  version: 1.0.0
+  description: Internal email/password accounts with opaque access and rotating refresh tokens. Cognito is a future identity provider.
+servers:
+  - url: https://{apiId}.execute-api.{region}.amazonaws.com
+    variables:
+      apiId:
+        default: configure-at-deploy
+      region:
+        default: sa-east-1
+paths:
+  /health:
+    get:
+      operationId: health
+      security: []
+      responses:
+        '200':
+          description: API is available.
+  /v1/auth/register:
+    post:
+      operationId: registerAccount
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, email, password]
+              properties:
+                name:
+                  type: string
+                  minLength: 2
+                  maxLength: 80
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                password:
+                  type: string
+                  format: password
+                  description: 8 a 128 caracteres ASCII imprimíveis; sem espaços, acentos ou emojis.
+                  minLength: 8
+                  maxLength: 128
+      responses:
+        '201':
+          description: Account created and session tokens issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '409':
+          description: Email already registered.
+  /v1/auth/login:
+    post:
+      operationId: loginAccount
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+                  minLength: 8
+                  maxLength: 128
+      responses:
+        '200':
+          description: Authenticated and session tokens issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/auth/refresh:
+    post:
+      operationId: refreshSession
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: Previous refresh token is revoked and replaced.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/auth/logout:
+    post:
+      operationId: logoutSession
+      security:
+        - bearerAccessToken: []
+      responses:
+        '204':
+          description: Access and refresh tokens revoked.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/me:
+    get:
+      operationId: getCurrentUser
+      security:
+        - bearerAccessToken: []
+      responses:
+        '200':
+          description: Current identity and required document versions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [userId, legal]
+                properties:
+                  userId:
+                    type: string
+                  name:
+                    type: string
+                  email:
+                    type: string
+                    format: email
+                  legal:
+                    type: object
+                    properties:
+                      required:
+                        $ref: '#/components/schemas/LegalVersions'
+                      accepted:
+                        type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/legal-acceptances:
+    post:
+      operationId: acceptLegalDocuments
+      description: Stores the exact server-configured Terms and Privacy versions after explicit acceptance.
+      security:
+        - bearerAccessToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [termsVersion, privacyVersion, accepted]
+              properties:
+                termsVersion:
+                  type: string
+                privacyVersion:
+                  type: string
+                accepted:
+                  type: boolean
+                  enum: [true]
+      responses:
+        '201':
+          description: Acceptance saved.
+        '409':
+          description: Submitted document versions are not current.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/families:
+    get:
+      operationId: listFamilies
+      security:
+        - bearerAccessToken: []
+      responses:
+        '200':
+          description: Families where the authenticated user is an active member.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Family'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/LegalAcceptanceRequired'
+    post:
+      operationId: createFamily
+      security:
+        - bearerAccessToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 2
+                  maxLength: 80
+      responses:
+        '201':
+          description: Family and owner membership created atomically.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [family]
+                properties:
+                  family:
+                    $ref: '#/components/schemas/Family'
+        '400':
+          description: Invalid family name.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/LegalAcceptanceRequired'
+components:
+  securitySchemes:
+    bearerAccessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: Random access token. Only its SHA-256 hash is stored by the backend.
+  schemas:
+    AuthSession:
+      type: object
+      required: [user, accessToken, refreshToken, expiresIn]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        expiresIn:
+          type: integer
+          description: Access token lifetime in seconds.
+    User:
+      type: object
+      required: [id, name, email]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+    LegalVersions:
+      type: object
+      required: [termsVersion, privacyVersion]
+      properties:
+        termsVersion:
+          type: string
+        privacyVersion:
+          type: string
+    Family:
+      type: object
+      required: [id, name, createdAt, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        role:
+          type: string
+          enum: [owner, caregiver, contributor]
+  responses:
+    Unauthorized:
+      description: Missing or invalid access token.
+    LegalAcceptanceRequired:
+      description: The current required document versions must be accepted first.

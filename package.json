@@ -1,0 +1,26 @@
+{
+  "name": "colinho-app-backend",
+  "private": true,
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=22 <23"
+  },
+  "scripts": {
+    "build": "sam build",
+    "start:local": "sam local start-api",
+    "start:dev": "node --env-file=../.env dev-server.mjs",
+    "deploy": "sam deploy --guided",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1000.0",
+    "@aws-sdk/lib-dynamodb": "^3.1000.0",
+    "mongodb": "^7.10.1"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.147",
+    "@types/node": "^22.19.0",
+    "esbuild": "^0.27.3",
+    "typescript": "^5.9.3"
+  }
+}

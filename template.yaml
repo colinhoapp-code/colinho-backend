@@ -1,0 +1,318 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: colinho-app API foundation. Data stays in the selected AWS region.
+
+Parameters:
+  AllowedOrigins:
+    Type: CommaDelimitedList
+    Description: Exact HTTPS web origins. Do not use a wildcard in production.
+  TermsVersion:
+    Type: String
+    MinLength: 1
+  PrivacyVersion:
+    Type: String
+    MinLength: 1
+
+Resources:
+  DataKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: Encryption key for colinho-app DynamoDB and private media.
+      EnableKeyRotation: true
+      PendingWindowInDays: 30
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnableAccountIamPolicies
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+            Action: kms:*
+            Resource: '*'
+  DataKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub alias/${AWS::StackName}/data
+      TargetKeyId: !Ref DataKey
+
+  MediaKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: Encryption key for private colinho-app media.
+      EnableKeyRotation: true
+      PendingWindowInDays: 30
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnableAccountIamPolicies
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+            Action: kms:*
+            Resource: '*'
+  MediaKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub alias/${AWS::StackName}/media
+      TargetKeyId: !Ref MediaKey
+
+  CoreTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: INCLUDE
+            NonKeyAttributes:
+              - familyId
+              - role
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !GetAtt DataKey.Arn
+
+  PrivateMediaBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt MediaKey.Arn
+            BucketKeyEnabled: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireAbandonedPendingUploads
+            Status: Enabled
+            Filter:
+              Prefix: pending/
+            ExpirationInDays: 1
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 2
+          - Id: AbortIncompleteMultipartUploads
+            Status: Enabled
+            Filter: {}
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+  PrivateMediaBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref PrivateMediaBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource:
+              - !GetAtt PrivateMediaBucket.Arn
+              - !Sub ${PrivateMediaBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      CorsConfiguration:
+        AllowOrigins: !Ref AllowedOrigins
+        AllowHeaders:
+          - authorization
+          - content-type
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        MaxAge: 300
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 30
+        ThrottlingRateLimit: 15
+      RouteSettings:
+        'POST /v1/auth/login':
+          ThrottlingBurstLimit: 5
+          ThrottlingRateLimit: 2
+        'POST /v1/auth/register':
+          ThrottlingBurstLimit: 5
+          ThrottlingRateLimit: 2
+        'POST /v1/auth/refresh':
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/handler.handler
+      Runtime: nodejs22.x
+      Architectures:
+        - arm64
+      MemorySize: 256
+      Timeout: 10
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref CoreTable
+          MEDIA_BUCKET: !Ref PrivateMediaBucket
+          TERMS_VERSION: !Ref TermsVersion
+          PRIVACY_VERSION: !Ref PrivacyVersion
+          ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
+      Policies:
+        - AWSLambdaBasicExecutionRole
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: CoreTableAccess
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:DeleteItem
+                - dynamodb:UpdateItem
+                - dynamodb:Query
+                - dynamodb:TransactWriteItems
+              Resource:
+                - !GetAtt CoreTable.Arn
+                - !Sub ${CoreTable.Arn}/index/GSI1
+            - Sid: DynamoDbKeyUseViaService
+              Effect: Allow
+              Action:
+                - kms:Decrypt
+                - kms:Encrypt
+                - kms:ReEncrypt*
+                - kms:GenerateDataKey*
+                - kms:DescribeKey
+              Resource: !GetAtt DataKey.Arn
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub dynamodb.${AWS::Region}.${AWS::URLSuffix}
+            - Sid: DynamoDbGrantForAwsResource
+              Effect: Allow
+              Action: kms:CreateGrant
+              Resource: !GetAtt DataKey.Arn
+              Condition:
+                Bool:
+                  kms:GrantIsForAWSResource: true
+      Events:
+        Health:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /health
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        Register:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /v1/auth/register
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        Login:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /v1/auth/login
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        Refresh:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /v1/auth/refresh
+            Method: POST
+            Auth:
+              Authorizer: NONE
+        Logout:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /v1/auth/logout
+            Method: POST
+        GetMe:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /v1/me
+            Method: GET
+        AcceptLegal:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /v1/legal-acceptances
+            Method: POST
+        CreateFamily:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /v1/families
+            Method: POST
+        ListFamilies:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /v1/families
+            Method: GET
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Bundle: true
+        Minify: true
+        Target: es2022
+        Sourcemap: true
+        EntryPoints:
+          - src/handler.ts
+
+  ApiFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${ApiFunction}
+      RetentionInDays: 30
+
+Outputs:
+  ApiBaseUrl:
+    Value: !Sub https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}
+  CoreTableName:
+    Value: !Ref CoreTable
+  PrivateMediaBucketName:
+    Value: !Ref PrivateMediaBucket
