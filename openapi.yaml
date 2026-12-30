@@ -177,6 +177,27 @@ paths:
           description: Submitted document versions are not current.
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /v1/legal-documents:
+    get:
+      operationId: getCurrentLegalDocuments
+      description: Returns the current terms and privacy text stored in MongoDB.
+      security:
+        - bearerAccessToken: []
+      responses:
+        '200':
+          description: Current documents and versions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [terms, privacy]
+                properties:
+                  terms:
+                    $ref: '#/components/schemas/LegalDocument'
+                  privacy:
+                    $ref: '#/components/schemas/LegalDocument'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /v1/families:
     get:
       operationId: listFamilies
@@ -274,6 +295,19 @@ components:
           type: string
         privacyVersion:
           type: string
+    LegalDocument:
+      type: object
+      required: [version, title, body, updatedAt]
+      properties:
+        version:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
     Family:
       type: object
       required: [id, name, createdAt, role]

@@ -12,6 +12,16 @@ const SCRYPT_OPTIONS = { N: 32_768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }
 const DUMMY_SALT = Buffer.from('colinho-auth-dummy-salt-v1')
 const termsVersion = process.env.TERMS_VERSION ?? 'local-dev-1'
 const privacyVersion = process.env.PRIVACY_VERSION ?? 'local-dev-1'
+const legalDocumentDefaults = {
+  terms: {
+    title: 'Termos de uso do colinho-app',
+    body: `# Termos de uso\n\nO colinho-app ajuda responsáveis a organizar informações de cuidados e lembranças da criança. O app não substitui orientação profissional, prontuário ou comprovante oficial de vacinação. Confira informações de saúde com a equipe responsável.\n\nA conta exige nome, e-mail e senha. Use uma senha que não compartilhe com outras pessoas e proteja o acesso ao aparelho.\n\nNeste momento, registros da caderneta e fotos permanecem no armazenamento deste dispositivo. Eles ainda não são sincronizados com a conta nem enviados ao backend. Evite cadastrar informações que não sejam necessárias.\n\nVocê pode parar de usar o serviço e sair da conta pelo app. Para dúvidas ou solicitações sobre a conta, escreva para ${process.env.CONTACT_EMAIL || 'suporte@colinho.app'}.\n\nA versão destes termos é **${termsVersion}**.`,
+  },
+  privacy: {
+    title: 'Política de privacidade do colinho-app',
+    body: `# Política de privacidade\n\n## Dados tratados\n\nO backend recebe nome, e-mail, hash da senha, dados técnicos de sessão e o registro das versões dos termos e desta política aceitas. A senha não é armazenada em texto aberto.\n\n## Caderneta, fotos e permissões\n\nOs registros da caderneta e as fotos ficam no armazenamento local do aparelho nesta versão e não são enviados ao backend. O acesso à câmera e ao microfone só é solicitado pelo sistema quando o app precisa deles; negar uma permissão não impede o uso das outras funções. O app ainda não grava nem envia áudio por voz.\n\n## Armazenamento e segurança\n\nOs dados de conta, sessões e aceite ficam no MongoDB configurado pelo serviço. O Redis, quando configurado, é usado atualmente apenas no teste de disponibilidade. Tokens ficam no armazenamento seguro do dispositivo.\n\n## Seus direitos e contato\n\nPara solicitar informações, correção ou exclusão dos dados da conta, contate ${process.env.CONTACT_EMAIL || 'suporte@colinho.app'}. A solicitação pode exigir confirmação de identidade.\n\nEsta política é informativa e deve ser revisada pelo responsável pelo serviço antes de uso público. A versão é **${privacyVersion}**.`,
+  },
+}
 const port = Number(process.env.PORT ?? process.env.BACKEND_PORT ?? 4310)
 const openapiSource = readFileSync(new URL('./openapi.yaml', import.meta.url), 'utf8')
 const envPaths = [new URL('./.env', import.meta.url), new URL('../.env', import.meta.url)]
@@ -87,8 +97,18 @@ async function getDatabase() {
           { userId: 1, termsVersion: 1, privacyVersion: 1 },
           { unique: true },
         ),
+        database.collection('legal_documents').createIndex({ kind: 1, version: 1 }, { unique: true }),
         database.collection('families').createIndex({ ownerUserId: 1, createdAt: 1 }),
       ])
+      const documents = database.collection('legal_documents')
+      await Promise.all(Object.entries(legalDocumentDefaults).map(([kind, document]) => {
+        const version = kind === 'terms' ? termsVersion : privacyVersion
+        return documents.updateOne(
+          { kind, version },
+          { $setOnInsert: { kind, version, ...document, updatedAt: new Date().toISOString() } },
+          { upsert: true },
+        )
+      }))
       return database
     })().catch(async (error) => {
       mongoDatabasePromise = undefined
@@ -392,6 +412,16 @@ async function handleRequest(request, response) {
         accepted: await hasAccepted(userId),
       },
     })
+  }
+  if (request.method === 'GET' && url.pathname === '/v1/legal-documents') {
+    const documents = (await getDatabase()).collection('legal_documents')
+    const [terms, privacy] = await Promise.all([
+      documents.findOne({ kind: 'terms', version: termsVersion }),
+      documents.findOne({ kind: 'privacy', version: privacyVersion }),
+    ])
+    if (!terms || !privacy) return send(response, 503, { error: 'legal_documents_unavailable' })
+    const present = ({ version, title, body, updatedAt }) => ({ version, title, body, updatedAt })
+    return send(response, 200, { terms: present(terms), privacy: present(privacy) })
   }
   if (request.method === 'POST' && url.pathname === '/v1/legal-acceptances') {
     try {
